@@ -23,6 +23,7 @@
   (println)
   (println (ui/c :bold "Sync options:"))
   (println "  --org <name>       GitHub org for internal deps (required for sync)")
+  (println "  --only <csv>       Sync only these libs (qualified: io.github.hive-agi/hive-schemas,io.github.hive-agi/hive-dsl); every other mismatch is left untouched")
   (println "  --allow-downgrade  Let --apply write rows that move a pin DOWN (a stale registry answer looks exactly like one)")
   (println "  --commit           Commit exactly the dep files --apply changed, one commit per project (chore(deps): sync <org> internal coords)")
   (println (ui/c :dim "  A pin is chosen from the registries the pinning project declares under :mvn/repos;"))

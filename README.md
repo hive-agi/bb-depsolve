@@ -66,6 +66,19 @@ bb -m bb-depsolve.cli.main sync --root . --org hive-agi --apply  # write changes
 bb -m bb-depsolve.cli.main sync --root . --org hive-agi --apply --commit  # and commit exactly the files it changed, one commit per project
 ```
 
+`--only <csv>` restricts the sync to the named libs, with the same parsing as
+`upgrade --only`: comma separated, trimmed, qualified names (a bare `foo` stands
+for `foo/foo`). Only those libs are resolved, reported, planned and written; every
+other mismatch is left untouched, and the dry-run report lists only the named libs.
+Without `--only` (or with a blank value) every internal lib is synced as before.
+A value that names no lib (`--only ,`) is refused rather than widened to all libs,
+and a named lib that no dep file pins as an internal lib is reported.
+
+```bash
+bb -m bb-depsolve.cli.main sync --root . --org hive-agi --only io.github.hive-agi/hive-schemas          # dry run, one lib
+bb -m bb-depsolve.cli.main sync --root . --org hive-agi --only io.github.hive-agi/hive-schemas,io.github.hive-agi/hive-dsl --apply
+```
+
 `--commit` stages only the dep files the sync rewrote and commits them as
 `chore(deps): sync <org> internal coords`; a neighbour's uncommitted edit to
 some other `.edn` in the same project is left where it is. A row the plan holds
@@ -424,7 +437,7 @@ unless forced.
 | `--apply` | `false` | Write changes (default: dry-run) |
 | `--fix` | `false` | Auto-fix lint issues (split `:local/root` into `local.deps.edn`) |
 | `--pre-release` | `false` | Include pre-release versions in `upgrade` |
-| `--only <csv>` | (none) | `upgrade` only these libs (qualified names) |
+| `--only <csv>` | (none) | `upgrade` or `sync` only these libs (qualified names) |
 | `--exclude <csv>` | (none) | Never `upgrade` these libs |
 | `--allow-major` | `false` | Release the majors and pre-1.0 minor jumps `upgrade` holds |
 | `--all` | `false` | Apply every listed `upgrade` without an interactive pick |
