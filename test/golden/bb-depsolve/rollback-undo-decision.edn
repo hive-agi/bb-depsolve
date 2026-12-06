@@ -1,0 +1,19 @@
+{:already-clean {:decision :noop, :commands []},
+ :commits-on-remote
+ {:decision :refuse, :reason :commits-published, :commands []},
+ :commits-only {:decision :undo, :commands [["reset" "--keep" "aaa"]]},
+ :dirty {:decision :refuse, :reason :dirty-tree, :commands []},
+ :no-snapshot {:decision :refuse, :reason :no-snapshot, :commands []},
+ :no-tracked-branch
+ {:decision :undo,
+  :commands [["tag" "-d" "v0.4.3"] ["reset" "--keep" "aaa"]]},
+ :peeled-tag-on-remote
+ {:decision :refuse, :reason :tag-published, :commands []},
+ :remote-unknown
+ {:decision :refuse, :reason :remote-unknown, :commands []},
+ :stranded-tag-and-commits
+ {:decision :undo,
+  :commands [["tag" "-d" "v0.4.3"] ["reset" "--keep" "aaa"]]},
+ :tag-on-remote
+ {:decision :refuse, :reason :tag-published, :commands []},
+ :tag-only {:decision :undo, :commands [["tag" "-d" "v0.4.3"]]}}
