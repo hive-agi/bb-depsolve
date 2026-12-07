@@ -13,6 +13,7 @@
             [bb-depsolve.core.resolve.registries :as registries]
             [bb-depsolve.version.repos :as repos]
             [bb-depsolve.core.parity :as parity]
+            [bb-depsolve.core.sync.only :as only]
             [bb-depsolve.graph.collect :as collect]))
 
 (defn discover-internal-libs
@@ -317,10 +318,13 @@
    registry-parity finding instead, with the forge sync that fixes it. A
    registry that did not answer holds the pins that depend on it, and
    --apply refuses a plan that moves any pin down unless --allow-downgrade.
-   --commit commits exactly the files --apply changed, one commit per project."
+   --commit commits exactly the files --apply changed, one commit per project.
+   --only <csv> restricts the whole run (resolution, report, plan, write) to
+   the named libs, with `upgrade --only`'s parsing; see core.sync.only."
   [{:keys [opts]}]
-  (let [{:keys [apply commit allow-downgrade]} opts
-        {:keys [root-dir dep-files internal-libs org]} (workspace opts)]
+  (let [{:keys [apply commit allow-downgrade only]} opts
+        {:keys [root-dir dep-files org] :as ws} (workspace opts)
+        internal-libs (only/scope! only (:internal-libs ws))]
     (println (ui/c :bold (format "Resolving %s coordinates (%d libs)..." (str "io.github." org) (count internal-libs))))
     (println)
     (let [{:keys [resolved failed]} (resolve-internal-libs root-dir internal-libs)]
@@ -329,8 +333,8 @@
       (print-parity! root-dir resolved)
       (println (ui/c :bold (format "Scanning %d dep files..." (count dep-files))))
       (println)
-      (print-withheld! (compute-withheld dep-files resolved))
-      (let [changes (compute-sync-changes dep-files resolved)
+      (print-withheld! (only/select only (compute-withheld dep-files resolved)))
+      (let [changes (only/select only (compute-sync-changes dep-files resolved))
             downgrades (count (filter v/downgrade-change? changes))]
         (if (empty? changes)
           (println (ui/c :green "All internal deps are in sync."))
