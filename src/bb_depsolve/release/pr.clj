@@ -18,6 +18,7 @@
   (:require [babashka.process :as proc]
             [bb-depsolve.core.git :as git]
             [bb-depsolve.release.branch :as branch]
+            [bb-depsolve.release.pr-body :as pr-body-gen]
             [clojure.string :as str]
             [hive-dsl.result :as r]))
 
@@ -48,6 +49,33 @@
     (str body)
     (str "Release " (or tag "(untagged)") " landed on `" head
          "`, which is not the default branch `" base "`.")))
+
+(defn- git-log-fn
+  "(fn [base head]) -> raw `git log --pretty=%s base..head` text in DIR, or
+   nil on a non-zero exit. Used as the M4.3 generator's LOG-FN."
+  [dir]
+  (fn [base head]
+    (let [res (git/git dir "log" "--pretty=%s" "--no-decorate"
+                       (str base ".." head))]
+      (when (zero? (:exit res)) (:out res)))))
+
+(defn- generate-default-body
+  "M4.3 default body for DIR + OPTS. Reads the cascade checkpoint (M1.3) and
+   the workspace `.bb-depsolve.edn`; never throws — failures degrade to a
+   body without Themes / ripples."
+  [dir {:keys [base head tag]}]
+  (let [run      (try
+                   (let [p (str (java.nio.file.Paths/get (str dir)
+                                (into-array String [".bb-depsolve" "cascade-run.edn"])))]
+                     (when (.exists (java.io.File. p))
+                       (clojure.edn/read-string (slurp p))))
+                   (catch Exception _ nil))
+        released (pr-body-gen/read-released run)
+        config   (pr-body-gen/read-config dir)]
+    (pr-body-gen/build-body
+      {:base base :head head :tag tag :released released}
+      (git-log-fn dir)
+      config)))
 
 (defn pr-args
   "The `gh` argv for the pull request. Pure.
@@ -170,12 +198,19 @@
       (r/ok {:status :skipped :reason :not-off-default :url nil
              :message (str "release branch check: " (name (:status verdict)))
              :verdict verdict})
-      (let [url (git/git-first-remote-url dir)
-            host (git/remote-host url)]
+      (let [url  (git/git-first-remote-url dir)
+            host (git/remote-host url)
+            base (:default verdict)
+            head (:current verdict)
+            tag  (:tag opts)
+            body (or (:body opts)
+                     (generate-default-body dir {:base base :head head :tag tag}))]
         (create-pr! (or port (process-port))
                     dir
-                    (assoc (select-keys opts [:tag :title :body])
+                    (assoc (select-keys opts [:title])
                            :provider (git/remote-provider url (or overrides {}))
                            :host host
-                           :base (:default verdict)
-                           :head (:current verdict)))))))
+                           :base base
+                           :head head
+                           :tag tag
+                           :body body))))))
