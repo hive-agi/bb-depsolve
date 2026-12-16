@@ -1,0 +1,4 @@
+{;; Fixture: pins a private library, declares no :mvn/repos entry for the
+ ;; private registry, so no registry the resolver reads can see its releases.
+ :deps {io.github.hive-agi/hive-domain {:mvn/version "0.2.24"}}
+ :aliases {:test {:extra-paths ["test"]}}}

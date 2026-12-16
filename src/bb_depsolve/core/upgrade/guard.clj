@@ -18,6 +18,12 @@
   "The internal org whose io.github.<org>/* libs `sync` owns."
   "hive-agi")
 
+(def private-org
+  "The org whose io.github.<org>/* artifacts the private Maven registry
+   publishes. A manifest pinning one of them without declaring :mvn/repos
+   gives the resolver no way to see the release."
+  default-org)
+
 ;; =============================================================================
 ;; Lib selection
 ;; =============================================================================
@@ -56,6 +62,49 @@
     {:kept     (vec (:kept groups))
      :internal (vec (:internal groups))
      :excluded (vec (:excluded groups))}))
+
+(defn only-unmatched
+  "The libs a non-blank --only names that none of LIBS declares, sorted by
+   name; [] when --only names no lib. A lib named here was never compared,
+   which the up-to-date line would otherwise hide: `--only` would silently
+   widen to nothing."
+  [libs {:keys [only]}]
+  (if-let [named (parse-libs only)]
+    (let [present (set libs)]
+      (vec (sort-by str (remove present named))))
+    []))
+
+(defn private-group?
+  "True when LIB's group is the private registry's: io.github.<private-org>/*."
+  [lib]
+  (v/lib-matches-org? private-org lib))
+
+(defn unresolved-hint
+  "The likely cause an unresolved LIB is unresolved, or nil when the manifests
+   point at none.
+
+   Known when every manifest pinning LIB declares no :mvn/repos at all and
+   LIB's group is the private registry's: the artifact IS published, on the
+   private registry, and the manifest never told the resolver to look there.
+   ROWS are the dep rows ({:path :project :lib :version :consumer-repos})."
+  [lib rows]
+  (when (and (private-group? lib)
+             (seq rows)
+             (every? (comp empty? :consumer-repos) rows))
+    (format (str "likely cause: %s declares no :mvn/repos; io.github.%s/* is published "
+                 "to the private registry — declare it under :mvn/repos")
+            (str/join ", " (sort (distinct (map #(or (:project %) (:path %)) rows))))
+            private-org)))
+
+(defn tried-registries
+  "The registry labels a failed resolution consulted, sorted, as strings: the
+   unread rows the failure carries when it names them, else the public pair
+   plus the private registry when PRIVATE? is true. Pure."
+  [failure private?]
+  (let [unread (:unread failure)]
+    (if (seq unread)
+      (vec (sort (distinct (map #(or (:id %) (:url %) "registry") unread))))
+      (cond-> ["clojars" "central"] private? (conj "private")))))
 
 (defn apply-mode
   "How --apply chooses upgrades: :explicit when OPTS carry --all or a

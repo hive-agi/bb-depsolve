@@ -68,24 +68,38 @@
 ;; upgrade-cmd
 ;; =============================================================================
 
+(defn- run-with-exits
+  "Run upgrade-cmd over RES with OPTS, capturing what it printed and every exit
+   code it asked for. RES may be nil (a scan that resolves nothing).
+   => [printed-output exit-codes]"
+  [res opts]
+  (let [exits (atom [])
+        out (with-out-str
+              (binding [upgrade/*exit!* (fn [code] (swap! exits conj code))]
+                (if res
+                  (upgrade/upgrade-cmd res {:opts opts})
+                  (upgrade/upgrade-cmd {:opts opts}))))]
+    [(strip-ansi out) @exits]))
+
 (deftest upgrade-cmd-with-no-mvn-deps-is-up-to-date-test
   (let [root (workspace [["alpha" "deps.edn" "{:deps {}}"]])
-        out (strip-ansi (with-out-str (upgrade/upgrade-cmd {:opts {:root root}})))]
+        [out exits] (run-with-exits nil {:root root})]
     (is (str/includes? out "Checking 0 unique libraries"))
     (is (str/includes? out "Resolved 0 / 0 libraries"))
     (is (not (str/includes? out "NO registry could resolve")))
-    (is (str/includes? out "All mvn deps are up to date."))))
+    (is (str/includes? out "All mvn deps are up to date."))
+    (is (= [] exits) "nothing to compare, nothing unresolved: exit 0")))
 
 (deftest upgrade-cmd-project-scopes-the-scan-test
   (testing "--project drops every other project's libraries before resolution"
     (let [root (workspace
                 [["alpha" "deps.edn" "{:deps {}}"]
                  ["beta" "deps.edn" "{:deps {acme/lib {:mvn/version \"1.0.0\"}}}"]])
-          out (strip-ansi
-               (with-out-str (upgrade/upgrade-cmd {:opts {:root root :project "alpha"}})))]
+          [out exits] (run-with-exits nil {:root root :project "alpha"})]
       (is (str/includes? out "Checking 0 unique libraries")
           "beta's acme/lib would make this 1")
-      (is (str/includes? out "All mvn deps are up to date.")))))
+      (is (str/includes? out "All mvn deps are up to date."))
+      (is (= [] exits)))))
 
 ;; =============================================================================
 ;; upgrade-cmd over an injected resolver
@@ -103,7 +117,7 @@
    'other/lib [{:id "clojars" :public? true :version "2.0.0"}]})
 
 (defn- run-with [res opts]
-  (strip-ansi (with-out-str (upgrade/upgrade-cmd res {:opts opts}))))
+  (first (run-with-exits res opts)))
 
 (deftest upgrade-cmd-reports-the-highest-version-across-registries-test
   (let [root (workspace [alpha])
@@ -125,6 +139,61 @@
                       {:root (workspace [alpha])})]
     (is (str/includes? out "1 library(ies) NO registry could resolve"))
     (is (re-find #"(?m)^\s+gone/lib$" out))))
+
+;; =============================================================================
+;; Fixtures: an unresolved library and an --only filter that matched nothing
+;; =============================================================================
+
+(def ^:private fixture-root "test/fixtures/upgrade-honest")
+
+(defn- fixture-copy
+  "Copy the named fixture manifest under a fresh temp root, so the run's
+   sibling-worktree / skip-file scans see only the fixture. => root"
+  [fixture]
+  (let [root (str (fs/create-temp-dir {:prefix "bb-depsolve-upgrade-fixture"}))
+        dir (fs/path root fixture)]
+    (fs/create-dirs dir)
+    (fs/copy-tree (fs/path fixture-root fixture) dir)
+    root))
+
+(deftest upgrade-cmd-says-when-only-matched-nothing-test
+  (testing "a library --only names that no manifest declares is named, and nothing is claimed up to date"
+    (let [root (fixture-copy "no-library")
+          [out exits] (run-with-exits
+                       (resolver/memory-resolver
+                        {:latest {'cheshire/cheshire [{:id "clojars" :public? true :version "6.2.0"}]}})
+                       {:root root :only "io.github.hive-agi/hive-domain"})]
+      (is (str/includes? out "io.github.hive-agi/hive-domain: not found in 1 manifests under"))
+      (is (str/includes? out "at depth 1"))
+      (is (not (str/includes? out "All mvn deps are up to date"))
+          "the up-to-date line must not stand in for a comparison nobody made")
+      (is (= [2] exits) "an unmatched --only is an inconclusive check: exit 2, not 0"))))
+
+(deftest upgrade-cmd-unresolved-library-exits-nonzero-and-names-the-cause-test
+  (testing "a private library no registry could resolve says so, names the registries tried and the likely cause"
+    (let [root (fixture-copy "no-mvn-repos")
+          [out exits] (run-with-exits
+                       (resolver/memory-resolver {:latest {}})
+                       {:root root :org "none" :only "io.github.hive-agi/hive-domain"})]
+      (is (str/includes? out "1 library(ies) NO registry could resolve"))
+      (is (str/includes? out "the result is UNKNOWN for them, not up to date"))
+      (is (str/includes? out "registries tried: clojars, central"))
+      (is (str/includes? out "likely cause: no-mvn-repos declares no :mvn/repos"))
+      (is (str/includes? out "private registry"))
+      (is (not (str/includes? out "All mvn deps are up to date")))
+      (is (= [2] exits)
+          "unknown is exit 2, distinct from 0 (nothing to do) and 1 (refused to write)"))))
+
+(deftest upgrade-cmd-up-to-date-library-still-exits-zero-test
+  (testing "the normal case: library found, registry answers, no newer version"
+    (let [root (fixture-copy "no-library")
+          [out exits] (run-with-exits
+                       (resolver/memory-resolver
+                        {:latest {'cheshire/cheshire [{:id "clojars" :public? true :version "6.2.0"}]}})
+                       {:root root})]
+      (is (str/includes? out "Resolved 1 / 1 libraries"))
+      (is (str/includes? out "All mvn deps are up to date."))
+      (is (= [] exits)))))
 
 (deftest upgrade-cmd-threads-pre-release-to-the-resolver-test
   (let [res (resolver/memory-resolver {:latest latest})]
