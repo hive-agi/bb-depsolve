@@ -1,0 +1,3 @@
+{;; Fixture: a public lib only. --only naming a library absent from here
+ ;; (e.g. one pinned in an alias or nested manifest) matches nothing.
+ :deps {cheshire/cheshire {:mvn/version "6.2.0"}}}

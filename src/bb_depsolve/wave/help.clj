@@ -46,6 +46,8 @@
   (println (ui/c :dim "  --apply without a TTY REFUSES to write unless --all or --only names the selection."))
   (println (ui/c :dim "  Each pin is chosen from the registries the consuming project declares under :mvn/repos,"))
   (println (ui/c :dim "  and a row that would move a pin DOWN is held, never written."))
+  (println (ui/c :dim "  Exit 2 when the check is inconclusive: a library no registry resolved, or an --only"))
+  (println (ui/c :dim "  that named no library any manifest declares. 0 means nothing to do, 1 refused to write."))
   (println)
   (println (ui/c :bold "Lint options:"))
   (println "  --fix              Auto-fix: split :local/root into local.deps.edn")
