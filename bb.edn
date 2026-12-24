@@ -1,12 +1,12 @@
 {:paths ["src"]
- :deps {babashka/fs {:mvn/version "0.5.34"}
-        babashka/process {:mvn/version "0.6.25"}
-        org.babashka/http-client {:mvn/version "0.4.25"}
-        org.babashka/cli {:mvn/version "0.12.91"}
-        cheshire/cheshire {:mvn/version "6.2.0"}
+ :deps {babashka/fs {:mvn/version "0.5.35"}
+        babashka/process {:mvn/version "0.6.27"}
+        org.babashka/http-client {:mvn/version "0.4.27"}
+        org.babashka/cli {:mvn/version "0.12.92"}
+        cheshire/cheshire {:mvn/version "6.2.1"}
         io.github.lispyclouds/bblgum {:git/sha "df647fb50f32e05b26e46e58d7249b4798e469e6"}
         io.github.hive-agi/hive-dsl {:mvn/version "0.8.4"}
-        metosin/malli {:mvn/version "0.20.3"}
+        metosin/malli {:mvn/version "0.20.4"}
         io.github.hive-agi/hive-spi {:mvn/version "1.6.2"}
         io.github.hive-agi/hive-schemas {:mvn/version "0.2.6"}
         io.github.hive-agi/hive-weave {:mvn/version "0.4.10"}}
