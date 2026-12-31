@@ -1,6 +1,7 @@
 (ns bb-depsolve.core.upgrade
   "The upgrade command: mvn dependency upgrades."
   (:require [babashka.fs :as fs]
+            [bb-depsolve.core.auth :as auth]
             [bb-depsolve.core.discovery :as discovery]
             [bb-depsolve.core.git :as git]
             [bb-depsolve.core.resolver :as resolver]
@@ -23,9 +24,16 @@
 
 (def ^:private resolve-timeout-ms 30000)
 
+(def unknown-exit-code
+  "Exit code of a check whose result is UNKNOWN rather than empty: a library
+   no registry could resolve, or --only naming no library any manifest
+   declares. Distinct from 0 (nothing to do) and from 1 (refused to write), so
+   a caller can tell \"could not decide\" from \"all up to date\"."
+  2)
+
 (def ^:dynamic *exit!*
-  "Called with an exit code when upgrade refuses to write. Default: terminate
-   the process."
+  "Called with an exit code when upgrade refuses to write or a check is
+   inconclusive. Default: terminate the process."
   (fn [code] (System/exit code)))
 
 (defn apply-mvn-change!
@@ -129,7 +137,15 @@
 
    Libraries no registry could resolve are NAMED, not merely counted: an
    unresolved library is a coverage gap (it may have upgrades nobody will see),
-   which a bare `Resolved N / M` line hides.
+   which a bare `Resolved N / M` line hides. Each is listed with the registries
+   tried, and — when every manifest pinning it declares no :mvn/repos and its
+   group is the private registry's — the likely cause.
+
+   The summary is truthful about what was NOT compared: an unresolved library
+   or an --only that named no library any manifest declares never prints the
+   up-to-date line, and a run that concludes on such an inconclusive result
+   exits 2 (`unknown-exit-code`) — distinct from 0 (nothing to do) and 1
+   (--apply refused to write).
 
    Flags:
      --only <csv>     upgrade only these libs (qualified, e.g. cheshire/cheshire)
@@ -153,7 +169,7 @@
    and the `harmony` command."
   ([ctx] (upgrade-cmd (live/live-resolver) ctx))
   ([resolver {:keys [opts]}]
-   (let [{:keys [root apply commit skip-dirs depth pre-release project org]
+   (let [{:keys [root apply commit skip-dirs depth pre-release project org only]
           :or {root "." depth discovery/default-depth}} opts
          root-dir (str (fs/canonicalize root))
          skip-set (if skip-dirs
@@ -172,7 +188,8 @@
                                 {:keys [lib version]} (discovery/extract-mvn-deps dep-file content)]
                             {:path path :project project :lib lib :version version
                              :consumer-repos consumer-repos}))
-           {:keys [kept internal excluded]} (guard/partition-libs (distinct (map :lib file-deps)) opts)]
+           {:keys [kept internal excluded]} (guard/partition-libs (distinct (map :lib file-deps)) opts)
+           unmatched (guard/only-unmatched (distinct (map :lib file-deps)) opts)]
 
        (printf "  Checking %d unique libraries...\n" (count kept))
        (when (seq internal)
@@ -181,6 +198,10 @@
        (when (seq excluded)
          (println (ui/c :dim (format "  %d library(ies) dropped by --only / --exclude."
                                      (count excluded)))))
+       (when (seq unmatched)
+         (doseq [lib unmatched]
+           (println (ui/c :yellow (format "  %s: not found in %d manifests under %s at depth %d"
+                                          lib (count dep-files) root-dir depth)))))
 
        ;; Resolution is one or more remote round-trips per lib and dominates
        ;; upgrade's wall clock, so the lookups run concurrently — the same
@@ -192,6 +213,8 @@
                        :fallback    nil}
                       (fn [lib] (resolver/latest-by-registry resolver lib (boolean pre-release)))
                       kept)
+             rows-by-lib (group-by :lib file-deps)
+             private? (boolean (auth/gitea-registry-url))
              {:keys [latest unresolved]}
              (reduce (fn [acc [i lib result]]
                        (when (zero? (mod i 10))
@@ -199,17 +222,25 @@
                          (flush))
                        (if (and result (r/ok? result))
                          (assoc-in acc [:latest lib] (:ok result))
-                         (update acc :unresolved conj lib)))
+                         (update acc :unresolved conj {:lib lib :failure result})))
                      {:latest {} :unresolved []}
-                     (map vector (range) kept results))]
+                     (map vector (range) kept results))
+             only-libs (guard/parse-libs only)
+             unknown? (boolean (or (seq unresolved)
+                                   (and (seq only-libs) (empty? kept))))
+             refused? (volatile! false)]
 
          (println "\r  " (ui/c :green (format "Resolved %d / %d libraries" (count latest) (count kept))))
          (when (seq unresolved)
            (println)
-           (println (ui/c :yellow (format "  %d library(ies) NO registry could resolve — upgrades for these are invisible:"
+           (println (ui/c :yellow (format "  %d library(ies) NO registry could resolve — the result is UNKNOWN for them, not up to date:"
                                           (count unresolved))))
-           (doseq [lib (sort-by str unresolved)]
-             (println (ui/c :dim (str "    " lib)))))
+           (doseq [{:keys [lib failure]} (sort-by (comp str :lib) unresolved)]
+             (println (ui/c :dim (str "    " lib)))
+             (println (ui/c :dim (str "      registries tried: "
+                                      (str/join ", " (guard/tried-registries failure private?)))))
+             (when-let [hint (guard/unresolved-hint lib (get rows-by-lib lib))]
+               (println (ui/c :yellow (str "      " hint))))))
          (println)
 
          (let [planned (guard/plan file-deps latest
@@ -223,9 +254,19 @@
            (print-held! held)
 
            (if (empty? upgrades)
-             (println (ui/c :green (if (seq held)
-                                     "No applicable upgrades: every candidate was held."
-                                     "All mvn deps are up to date.")))
+             (cond
+               (seq unresolved)
+               (println (ui/c :yellow (format "Result UNKNOWN: %d library(ies) could not be resolved, so \"up to date\" cannot be claimed for them."
+                                              (count unresolved))))
+
+               (and (empty? held) unknown?)
+               (println (ui/c :yellow (format "Nothing compared: --only named %s, none of which is a library this run compares."
+                                              (str/join ", " (sort-by str only-libs)))))
+
+               :else
+               (println (ui/c :green (if (seq held)
+                                       "No applicable upgrades: every candidate was held."
+                                       "All mvn deps are up to date."))))
              (let [by-lib (->> upgrades
                                (group-by (juxt :lib :old-version :new-version))
                                (map (fn [[[lib old-version new-version] entries]]
@@ -257,6 +298,7 @@
                      (nil? selected)
                      (do (println (ui/c :red "Refusing --apply: no upgrades were selected and there is no TTY to choose them."))
                          (println (ui/c :dim "  Pass --all to apply every upgrade listed above, or --only <lib,lib> to name them."))
+                         (vreset! refused? true)
                          (*exit!* 1))
 
                      (empty? selected)
@@ -269,4 +311,10 @@
                        (when commit
                          (git/auto-commit-workspace! root-dir dep-files
                                                      "chore: upgrade deps to latest (bb-depsolve)")))))
-                 (println (ui/c :dim "  Dry run. Pass --apply with --all or --only <libs> to write.")))))))))))
+                 (println (ui/c :dim "  Dry run. Pass --apply with --all or --only <libs> to write.")))))
+           ;; A CHECK (dry run) whose result is unknown exits 2, distinct from
+           ;; 0 (nothing to do) and 1 (refused to write). An --apply that did
+           ;; its work is not failed by a lib nobody could resolve; the
+           ;; warning above already says the result is unknown for it.
+           (when (and unknown? (not @refused?) (not apply))
+             (*exit!* unknown-exit-code))))))))

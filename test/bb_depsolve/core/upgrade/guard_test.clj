@@ -2,6 +2,7 @@
   "The upgrade guard's lib selection, major hold, per-consumer projection and
    downgrade refusal, as pure values."
   (:require [bb-depsolve.core.upgrade.guard :as guard]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 (def ^:private clojars {:id "clojars" :url "https://repo.clojars.org/" :public? true})
@@ -50,6 +51,59 @@
   (is (= :explicit (guard/apply-mode {:all true})))
   (is (= :explicit (guard/apply-mode {:only "cheshire/cheshire"})))
   (is (= :interactive (guard/apply-mode {:only " "})) "a blank --only selects nothing"))
+
+;; =============================================================================
+;; Truthful summaries: an unmatched --only, an unresolved library
+;; =============================================================================
+
+(deftest only-unmatched-names-libs-absent-from-the-manifests-test
+  (let [libs '[cheshire/cheshire metosin/malli]]
+    (is (= [] (guard/only-unmatched libs {:only "cheshire/cheshire"}))
+        "a named lib the manifests declare is matched")
+    (is (= ['io.github.hive-agi/hive-domain]
+           (guard/only-unmatched libs {:only "io.github.hive-agi/hive-domain"}))
+        "a named lib no manifest declares is unmatched")
+    (is (= ['org.apache.tika/tika-core]
+           (guard/only-unmatched libs {:only "org.apache.tika/tika-core,metosin/malli"}))
+        "only the named lib the manifests lack is unmatched")
+    (is (= ['org.apache.tika/tika-core 'z/z] 
+           (guard/only-unmatched libs {:only "z/z,org.apache.tika/tika-core"}))
+        "unmatched libs are sorted by name")
+    (is (= [] (guard/only-unmatched libs {})) "no --only names nothing to miss")
+    (is (= [] (guard/only-unmatched libs {:only "  "})) "a blank --only names nothing")))
+
+(deftest unresolved-hint-names-the-missing-private-registry-test
+  (let [row {:path "/w/sisf-web/deps.edn" :project "sisf-web"
+             :lib 'io.github.hive-agi/hive-domain :version "0.2.24" :consumer-repos []}]
+    (is (str/includes?
+         (guard/unresolved-hint 'io.github.hive-agi/hive-domain [row])
+         "sisf-web declares no :mvn/repos")
+        "a private-group lib in a manifest with no :mvn/repos names the likely cause")
+    (is (str/includes? (guard/unresolved-hint 'io.github.hive-agi/hive-domain [row])
+                       "private registry")
+        "the hint names the registry the artifact lives on")
+    (is (nil? (guard/unresolved-hint 'io.github.hive-agi/hive-domain
+                                     [(assoc row :consumer-repos declares-gitea)]))
+        "a manifest that DOES declare a registry gets no such hint")
+    (is (nil? (guard/unresolved-hint 'cheshire/cheshire [row]))
+        "a public lib's failure is not blamed on a missing private registry")
+    (is (nil? (guard/unresolved-hint 'io.github.hive-agi/hive-domain []))
+        "no rows, nothing to blame")))
+
+(deftest tried-registries-labels-the-read-test
+  (is (= ["clojars" "central" "private"]
+         (guard/tried-registries nil true))
+      "without named unread rows, the public pair plus the private registry")
+  (is (= ["clojars" "central"] (guard/tried-registries nil false)))
+  (is (= ["central" "gitea"]
+         (guard/tried-registries
+          {:unread [{:id "gitea" :url "https://git.example.com/maven"}
+                    {:id "central" :url "https://repo1.maven.org/maven2"}]}
+          true))
+      "named unread rows are reported as their ids, sorted and distinct")
+  (is (= ["https://x.example/maven"]
+         (guard/tried-registries {:unread [{:url "https://x.example/maven"}]} false))
+      "a row without an id falls back to its url"))
 
 ;; =============================================================================
 ;; Version policy

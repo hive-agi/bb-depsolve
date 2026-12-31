@@ -168,6 +168,23 @@ which resolves them per coordinate kind.
 the selection: an agent shell has no interactive picker, and "no selection" must
 not mean "everything".
 
+A check never claims "up to date" for a comparison it did not make, and its
+exit code says which:
+
+| exit | meaning |
+|---|---|
+| `0` | every library was resolved and none has an applicable upgrade |
+| `1` | `--apply` refused to write (no TTY and no selection) |
+| `2` | the result is UNKNOWN: a library no registry could resolve, or `--only` named a library no scanned manifest declares |
+
+An unresolved library is listed with the **registries tried**, and when every
+manifest pinning it declares no `:mvn/repos` and its group is the private
+registry's, the likely cause is named. An `--only` that matched nothing says
+so by name (`<lib>: not found in N manifests under <root> at depth D`). Neither
+prints the up-to-date line. A dry run whose result is unknown exits 2; an
+`--apply` that did its work is not failed by a library nobody could resolve —
+the warning still says the result is unknown for it.
+
 
 ### `pins` — Deps the workspace holds back, and why
 
