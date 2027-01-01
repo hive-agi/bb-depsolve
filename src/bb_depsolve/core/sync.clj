@@ -14,7 +14,9 @@
             [bb-depsolve.version.repos :as repos]
             [bb-depsolve.core.parity :as parity]
             [bb-depsolve.core.sync.only :as only]
-            [bb-depsolve.graph.collect :as collect]))
+            [bb-depsolve.graph.collect :as collect]
+            [bb-depsolve.core.pins :as pins]
+            [bb-depsolve.core.sync.held :as held]))
 
 (defn discover-internal-libs
   "Auto-discover internal deps by scanning dep files for io.github.{org}/* coords,
@@ -320,10 +322,14 @@
    --apply refuses a plan that moves any pin down unless --allow-downgrade.
    --commit commits exactly the files --apply changed, one commit per project.
    --only <csv> restricts the whole run (resolution, report, plan, write) to
-   the named libs, with `upgrade --only`'s parsing; see core.sync.only."
+   the named libs, with `upgrade --only`'s parsing; see core.sync.only.
+
+   A lib the workspace's pins file covers in a project is reported HELD there
+   with its recorded reason and never written, --only or not. See `pins`."
   [{:keys [opts]}]
   (let [{:keys [apply commit allow-downgrade only]} opts
         {:keys [root-dir dep-files org] :as ws} (workspace opts)
+        pinned (pins/read-pins root-dir)
         internal-libs (only/scope! only (:internal-libs ws))]
     (println (ui/c :bold (format "Resolving %s coordinates (%d libs)..." (str "io.github." org) (count internal-libs))))
     (println)
@@ -334,10 +340,15 @@
       (println (ui/c :bold (format "Scanning %d dep files..." (count dep-files))))
       (println)
       (print-withheld! (only/select only (compute-withheld dep-files resolved)))
-      (let [changes (only/select only (compute-sync-changes dep-files resolved))
+      (let [{:keys [changes held]} (->> (compute-sync-changes dep-files resolved)
+                                        (only/select only)
+                                        (held/split pinned))
             downgrades (count (filter v/downgrade-change? changes))]
+        (held/print! mismatch-row held)
         (if (empty? changes)
-          (println (ui/c :green "All internal deps are in sync."))
+          (println (ui/c :green (if (seq held)
+                                  "Nothing to sync: every mismatch is held by a pin."
+                                  "All internal deps are in sync.")))
           (do
             (print-changes! changes)
             (cond

@@ -77,8 +77,7 @@
                               :unreachable (str "only on registry " registry
                                                 ", which this project does not declare")
                               :unread      (str "registry unread: " (str/join ", " (map :id unread)))
-                              :pinned      (str "pinned in " pins/default-file-name
-                                                (when-let [r (:reason pin)] (str ": " r)))
+                              :pinned      (pins/held-note pin)
                               :disharmony  (harmony-plan/explain harm)
                               (str reason)))
               project))

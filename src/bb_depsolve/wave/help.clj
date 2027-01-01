@@ -84,7 +84,7 @@
   (println "  --project <name>   Audit pins against one project only")
   (println "  --no-fail          Report drifted or unused pins without exiting 1")
   (println (ui/c :dim "  Reads depsolve-pins.edn at --root; skipped when absent."))
-  (println (ui/c :dim "  A pinned lib is reported by upgrade as HELD with its recorded reason,"))
+  (println (ui/c :dim "  A pinned lib is reported by upgrade and sync as HELD with its recorded reason, never written,"))
   (println (ui/c :dim "  where --exclude would have dropped it from the report entirely."))
   (println)
   (println (ui/c :bold "Graph / impact / cascade:"))

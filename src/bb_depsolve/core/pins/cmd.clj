@@ -68,7 +68,7 @@
   (println (ui/c :dim "             :reason  \"why this is held\""))
   (println (ui/c :dim "             :since   \"2026-09-20\"}]}"))
   (println)
-  (println (ui/c :dim "  `upgrade` then reports the lib as HELD with that reason,"))
+  (println (ui/c :dim "  `upgrade` and `sync` then report the lib as HELD with that reason,"))
   (println (ui/c :dim "  instead of offering it again on every run.")))
 
 (defn pins-cmd
