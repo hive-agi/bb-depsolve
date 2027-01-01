@@ -85,6 +85,16 @@ some other `.edn` in the same project is left where it is. A row the plan holds
 several times (the same lib pinned at several places in one file) prints once
 with its count.
 
+`sync` honours `depsolve-pins.edn` at the workspace root (see `pins`). A lib a pin
+covers, in the project the pin names or in every project when it names none, is listed
+as **HELD** with the recorded reason and never written, whether it is pinned by
+`:mvn/version` or by `:git/tag`, and with `--only` too. Every other coordinate still moves:
+
+```
+1 pin(s) HELD, not applied:
+  shop       deps.edn       io.github.acme/anvil      1.0.0 -> 1.2.0 (mvn via clojars)  pinned in depsolve-pins.edn: shop ships with anvil 1.0.0
+```
+
 A Maven version is resolved **per registry** (Clojars, Maven Central, and the private
 registry the workspace declares), and every pin is chosen from the registries the
 *pinning project itself* declares under `:mvn/repos`. A project with no private
@@ -206,7 +216,7 @@ workspace root:
 scopes a pin to one project and beats a workspace-wide pin for the same lib.
 `:version` records where the pin is held.
 
-`upgrade` then reports the lib as **held**, carrying the reason, rather than
+`upgrade` and `sync` then report the lib as **held**, carrying the reason, rather than
 dropping it from the report the way `--exclude` does:
 
 ```
@@ -230,6 +240,10 @@ moved underneath it, and `unused` when no dep file declares the lib at all. The
 last two mean the pins file has gone stale and exit 1, since a pin nobody checks
 is how a temporary hold becomes permanent. A pin with no `:version` forbids
 movement without asserting a place, so it can never drift.
+
+Run `pins` as a gate after a `sync` or `upgrade` wave, before anything is
+pushed: it exits 1 when a pin drifted, whoever moved it. The audit reads
+`:mvn/version` coordinates only, so a lib pinned by `:git/tag` shows as `unused`.
 
 ### `depsolve-skip.edn` — Directories no scan touches
 

@@ -69,6 +69,12 @@
   [pins lib project]
   (some? (pin-for pins lib project)))
 
+(defn held-note
+  "Why PIN holds its lib, as the one line `upgrade` and `sync` print."
+  [pin]
+  (str "pinned in " default-file-name
+       (when-let [reason (:reason pin)] (str ": " reason))))
+
 ;; =============================================================================
 ;; Auditing a pin against what the workspace actually declares (pure)
 ;; =============================================================================
